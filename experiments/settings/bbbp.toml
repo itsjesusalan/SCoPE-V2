@@ -1,0 +1,18 @@
+[experiment]
+study_name = "bbbp"
+sample_sizes = [20, 17, 15, 10, 8, 5, 3,]
+random_seed = 42
+
+[optimization]
+test_size = 0.7
+n_splits = 5
+metric = "mcc"
+
+[dataset]
+min_length = 30
+dataset_name = "bbbp"
+smiles_column = "smiles"
+label_column = ["p_np"]
+
+[paths]
+results_path = "results"
