@@ -1,6 +1,6 @@
 import json
 import os
-import re
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -29,6 +29,7 @@ def pretty_dataset(name: str) -> str:
 
 METRIC_LABELS = {
     "auc_roc": "AUC-ROC",
+    "f1": "Macro F1",
     "f1_score": "Macro F1",
     "balanced_accuracy": "Balanced accuracy",
     "mcc": "MCC",
@@ -37,6 +38,34 @@ METRIC_LABELS = {
 }
 
 METRIC_ORDER = ["auc_roc", "balanced_accuracy", "f1_score", "mcc"]
+
+# The search reports name metrics with the keys used by utils/eval.py
+# ("f1", "mcc", ...); the evaluation DataFrame renames "f1" to "f1_score".
+SEARCH_TO_EVAL_METRIC = {"f1": "f1_score"}
+
+
+def eval_column(metric: str) -> str:
+    return SEARCH_TO_EVAL_METRIC.get(metric, metric)
+
+
+def native_metric_of(df_search) -> str:
+    """Metric used by the grid search (e.g. "mcc"), read from the reports."""
+    metrics = df_search["native_metric"].dropna().unique()
+    if len(metrics) == 0:
+        return "balanced_accuracy"
+    if len(metrics) > 1:
+        print(f"Warning: mixed search metrics {list(metrics)}; using '{metrics[0]}'.")
+    return str(metrics[0])
+
+
+def auto_ylim(lo: float, hi: float, floor: float = -1.0, ceil: float = 1.0):
+    """
+    y-limits that zoom into the data. MCC can be negative, so the lower bound
+    is clamped at 0 only when the data is non-negative.
+    """
+    pad = max(0.03, 0.15 * (hi - lo))
+    bottom = lo - pad if lo < 0 else max(0.0, lo - pad)
+    return (max(floor, bottom), min(ceil, hi + pad))
 
 
 SAMPLE_ORDER: list[str] = []
@@ -199,80 +228,116 @@ def finish_single_axis_figure(
     plt.close(fig)
 
 
+def _latest_reports(root_dir: str, prefix: str) -> list[Path]:
+    """
+    Newest "<prefix>_<timestamp>.json" in each folder. Re-running an experiment
+    adds a new report next to the old one; keeping only the newest avoids
+    duplicated rows (which would also break the pivots below).
+    """
+    latest: dict[Path, Path] = {}
+    for path in Path(root_dir).rglob(f"{prefix}_*.json"):
+        current = latest.get(path.parent)
+        if current is None or path.name > current.name:
+            latest[path.parent] = path
+    return sorted(latest.values())
+
+
+def _dataset_and_samples(path: Path) -> tuple[str, str] | None:
+    """<results>/<dataset>/search_results/<samples>/<report>.json -> (dataset, samples)."""
+    parts = path.parts
+    if "search_results" not in parts:
+        return None
+    i = parts.index("search_results")
+    if i == 0 or i + 1 >= len(parts) - 1:
+        return None
+    return parts[i - 1], parts[i + 1]  # samples is always a str ("3", "variable")
+
+
 def parse_all_reports_comprehensive(root_dir):
     search_records = []
     eval_records = []
 
-    search_regex = re.compile(r"results/([^/]+)/search_results/(\d+|variable)")
-    eval_regex = re.compile(r"results/([^/]+)/search_results/(\d+|variable)")
+    for file_path in _latest_reports(root_dir, "search_report"):
+        location = _dataset_and_samples(file_path)
+        if location is None:
+            continue
+        dataset, samples = location
 
-    for root, _, files in os.walk(root_dir):
-        for file in files:
-            file_path = os.path.join(root, file)
+        try:
+            report = json.loads(file_path.read_text())
+        except Exception as e:
+            print(f"Error reading {file_path}: {e}")
+            continue
 
-            if file.endswith(".json") and file.startswith("search_report"):
-                match = search_regex.search(file_path)
-                if not match:
-                    continue
-                dataset, samples = match.group(1), match.group(2)  # samples siempre str
+        native_metric = report.get("metric", "balanced_accuracy")
 
-                try:
-                    with open(file_path, "r") as f:
-                        report = json.load(f)
+        for trial in report.get("trials", []):
+            params = trial.get("params", {})
+            compressors = "+".join(sorted(params.get("compressors", [])))
+            metrics = "+".join(sorted(params.get("dissimilarity_metrics", [])))
 
-                    native_metric = report.get("metric", "balanced_accuracy")
+            search_records.append(
+                {
+                    "dataset": dataset,
+                    "samples": samples,
+                    "rank": trial.get("rank"),
+                    "native_metric": native_metric,
+                    "score": trial.get("score"),
+                    "std_score": trial.get("std_score"),
+                    "se": trial.get("se"),
+                    "compressors": compressors,
+                    "metrics": metrics,
+                }
+            )
 
-                    for trial in report.get("trials", []):
-                        params = trial.get("params", {})
-                        compressors = "+".join(sorted(params.get("compressors", [])))
-                        metrics = "+".join(
-                            sorted(params.get("dissimilarity_metrics", []))
-                        )
+    for file_path in _latest_reports(root_dir, "evaluation_report"):
+        location = _dataset_and_samples(file_path)
+        if location is None:
+            continue
+        dataset, samples = location
 
-                        search_records.append(
-                            {
-                                "dataset": dataset,
-                                "samples": samples,
-                                "rank": trial.get("rank"),
-                                "native_metric": native_metric,
-                                "score": trial.get("score"),
-                                "std_score": trial.get("std_score"),
-                                "compressors": compressors,
-                                "metrics": metrics,
-                            }
-                        )
-                except Exception as e:
-                    print(f"Error leyendo {file}: {e}")
+        try:
+            report = json.loads(file_path.read_text())
+        except Exception as e:
+            print(f"Error reading {file_path}: {e}")
+            continue
 
-            elif file.endswith(".json") and file.startswith("evaluation_report"):
-                match = eval_regex.search(file_path)
-                if not match:
-                    continue
-                dataset, samples = match.group(1), match.group(2)  # samples siempre str
+        record = {
+            "dataset": dataset,
+            "samples": samples,
+            "auc_roc": report.get("auc_roc"),
+            "f1_score": report.get("f1"),
+            "balanced_accuracy": report.get("balanced_accuracy"),
+            "mcc": report.get("mcc"),
+            "fp_rate": None,
+            "fn_rate": None,
+        }
 
-                try:
-                    with open(file_path, "r") as f:
-                        report = json.load(f)
+        # FP/FN rates are only defined for binary tasks (2x2 confusion matrix).
+        cm = report.get("confusion_matrix")
+        if cm is not None and len(cm) == 2 and all(len(row) == 2 for row in cm):
+            tn, fp, fn, tp = cm[0][0], cm[0][1], cm[1][0], cm[1][1]
+            record["fp_rate"] = fp / (tn + fp) if (tn + fp) > 0 else 0.0
+            record["fn_rate"] = fn / (fn + tp) if (fn + tp) > 0 else 0.0
 
-                    cm = report.get("confusion_matrix", [[0, 0], [0, 0]])
-                    tn, fp, fn, tp = cm[0][0], cm[0][1], cm[1][0], cm[1][1]
+        eval_records.append(record)
 
-                    eval_records.append(
-                        {
-                            "dataset": dataset,
-                            "samples": samples,
-                            "auc_roc": report.get("auc_roc"),
-                            "f1_score": report.get("f1"),
-                            "balanced_accuracy": report.get("balanced_accuracy"),
-                            "mcc": report.get("mcc"),
-                            "fp_rate": fp / (tn + fp) if (tn + fp) > 0 else 0,
-                            "fn_rate": fn / (fn + tp) if (fn + tp) > 0 else 0,
-                        }
-                    )
-                except Exception as e:
-                    print(f"Error leyendo {file}: {e}")
+    df_search = pd.DataFrame(search_records)
+    df_eval = pd.DataFrame(eval_records)
+    if not df_search.empty:
+        df_search["rank"] = pd.to_numeric(df_search["rank"])
+        for col in ["score", "std_score", "se"]:
+            df_search[col] = pd.to_numeric(df_search[col], errors="coerce")
+    if not df_eval.empty:
+        df_eval = df_eval.apply(
+            lambda c: (
+                pd.to_numeric(c, errors="coerce")
+                if c.name not in ("dataset", "samples")
+                else c
+            )
+        )
 
-    return pd.DataFrame(search_records), pd.DataFrame(eval_records)
+    return df_search, df_eval
 
 
 def plot_learning_curve(
@@ -286,23 +351,28 @@ def plot_learning_curve(
     if best_trials.empty:
         return
 
-    if best_trials["std_score"].isna().all():
-        print(f"[{dataset_name}] Aviso: std_score vacío en rank 1, no se dibuja banda.")
+    # The search ranks configurations by score - SE (jackknife), so the band
+    # shows ±1 SE. Older reports without "se" fall back to std_score.
+    if best_trials["se"].notna().any():
+        band, band_name = best_trials["se"], "jackknife SE"
+    else:
+        band, band_name = best_trials["std_score"], "std"
+        print(f"[{dataset_name}] Warning: no 'se' in the search reports, using std.")
+    band = band.fillna(0)
 
     if ylim == "auto":
-        std = best_trials["std_score"].fillna(0)
-        lo = float((best_trials["score"] - std).min())
-        hi = float((best_trials["score"] + std).max())
-        pad = max(0.03, 0.15 * (hi - lo))
-        ylim = (max(0.0, lo - pad), min(1.0, hi + pad))
+        ylim = auto_ylim(
+            float((best_trials["score"] - band).min()),
+            float((best_trials["score"] + band).max()),
+        )
 
     metric_key = str(best_trials["native_metric"].iloc[0])
     metric_label = METRIC_LABELS.get(metric_key, metric_key)
-    label = f"Best validation {metric_label} (±1 std)"
+    label = f"Best validation {metric_label} (±1 {band_name})"
 
     best_trials["x"] = best_trials["samples"].astype(str).map(SAMPLE_POS)
     best_trials["Value"] = best_trials["score"]
-    best_trials["std"] = best_trials["std_score"].fillna(0)
+    best_trials["std"] = band
     best_trials["Metric"] = label
 
     fig, ax = plt.subplots(figsize=figsize)
@@ -324,7 +394,7 @@ def plot_final_test_metrics(
     dataset_name: str,
     figsize: tuple = (7.2, 4.6),
     layout: str = "single",
-    ylim: tuple | None = (-0.06, 1.0),
+    ylim: tuple | str | None = "auto",
     chance_line: bool = False,
     dodge: float = 0.09,
 ):
@@ -341,6 +411,9 @@ def plot_final_test_metrics(
     df_long["x"] = df_long["samples"].astype(str).map(SAMPLE_POS)
     df_long["Metric"] = df_long["metric"].map(METRIC_LABELS)
     df_long = df_long.sort_values("x")
+
+    if ylim == "auto":
+        ylim = auto_ylim(float(df_long["Value"].min()), 1.0)
 
     labels = [METRIC_LABELS[m] for m in value_vars]
     palette, _, _ = series_styles(labels)
@@ -422,15 +495,25 @@ def plot_validation_vs_test(
     df_eval,
     output_dir: str,
     dataset_name: str,
-    target_metric: str,
+    target_metric: str | None = None,
     figsize: tuple = (7.2, 4.6),
-    ylim: tuple | None = (-0.06, 1.0),
+    ylim: tuple | str | None = "auto",
     dodge: float = 0.09,
 ):
     if df_search.empty or df_eval.empty:
         return
 
-    test_metric_col = target_metric
+    # Compare the same metric on both sides: by default, the one the search
+    # optimized (e.g. MCC), read from the search reports.
+    if target_metric is None:
+        target_metric = native_metric_of(df_search)
+    if target_metric != native_metric_of(df_search):
+        print(
+            f"[{dataset_name}] Warning: validation scores are "
+            f"{native_metric_of(df_search)}, test scores are {target_metric}."
+        )
+
+    test_metric_col = eval_column(target_metric)
     if test_metric_col not in df_eval.columns:
         return
 
@@ -458,6 +541,9 @@ def plot_validation_vs_test(
     df_long["x"] = df_long["samples"].astype(str).map(SAMPLE_POS)
     df_long = df_long.sort_values("x")
 
+    if ylim == "auto":
+        ylim = auto_ylim(float(df_long["Value"].min()), float(df_long["Value"].max()))
+
     fig, ax = plt.subplots(figsize=figsize)
     draw_dodged_series(ax, df_long, [val_label, test_label], dodge=dodge)
 
@@ -482,7 +568,11 @@ def plot_error_rates_evolution(
     if df_eval.empty:
         return
 
-    value_vars = [m for m in ["fp_rate", "fn_rate"] if m in df_eval.columns]
+    value_vars = [
+        m for m in ["fp_rate", "fn_rate"] if df_eval.get(m, pd.Series()).notna().any()
+    ]
+    if not value_vars:
+        return
     df_long = df_eval.melt(
         id_vars=["samples"],
         value_vars=value_vars,
@@ -512,6 +602,15 @@ def plot_stability_scatter(
     df_search, output_dir: str, dataset_name: str, figsize: tuple = (9, 5.5)
 ):
     viable_df = df_search
+    if viable_df.empty:
+        return
+
+    # Same uncertainty the search uses for ranking (score - SE).
+    y_col = "se" if viable_df["se"].notna().any() else "std_score"
+    y_label = "Jackknife standard error (SE)" if y_col == "se" else "Standard deviation"
+
+    metric_key = native_metric_of(viable_df)
+    metric_label = METRIC_LABELS.get(metric_key, metric_key)
 
     local_order = [s for s in SAMPLE_ORDER if s in set(viable_df["samples"])]
 
@@ -519,7 +618,7 @@ def plot_stability_scatter(
     sns.scatterplot(
         data=viable_df,
         x="score",
-        y="std_score",
+        y=y_col,
         hue="samples",
         hue_order=local_order,
         size="samples",
@@ -530,13 +629,13 @@ def plot_stability_scatter(
     )
 
     plt.title(
-        f"[{pretty_dataset(dataset_name)}] Optimizer Stability: Validation Score vs Standard Deviation",
+        f"[{pretty_dataset(dataset_name)}] Optimizer Stability: Validation Score vs Uncertainty",
         fontsize=12,
         fontweight="bold",
         pad=15,
     )
-    plt.xlabel("Parameter Search Validation Score", fontsize=11)
-    plt.ylabel("Standard Deviation (std_score)", fontsize=11)
+    plt.xlabel(f"Parameter Search Validation Score ({metric_label})", fontsize=11)
+    plt.ylabel(y_label, fontsize=11)
     plt.legend(title="Sample Size", loc="upper right")
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "optimizer_stability_scatter.png"), dpi=300)
@@ -554,6 +653,18 @@ def plot_compressor_metric_heatmap(
         values="score", index="compressors", columns="metrics", aggfunc="mean"
     )
 
+    # Order subsets by size, then name: bz2, gzip, zlib, bz2+gzip, ...
+    def subset_key(name: str):
+        return (name.count("+"), name)
+
+    pivot_table = pivot_table.reindex(
+        index=sorted(pivot_table.index, key=subset_key),
+        columns=sorted(pivot_table.columns, key=subset_key),
+    )
+
+    metric_key = native_metric_of(viable_df)
+    metric_label = METRIC_LABELS.get(metric_key, metric_key)
+
     dynamic_width = max(figsize[0], pivot_table.shape[1] * 1.3 + 2)
     dynamic_height = max(figsize[1], pivot_table.shape[0] * 0.8 + 2)
 
@@ -566,7 +677,7 @@ def plot_compressor_metric_heatmap(
         cmap="flare",
         linewidths=0.5,
         square=False,
-        cbar_kws={"label": "Mean Validation Score", "shrink": 0.8},
+        cbar_kws={"label": f"Mean Validation {metric_label}", "shrink": 0.8},
     )
 
     plt.title(
@@ -632,11 +743,18 @@ def plot_global_top_parameters_census(
 
 
 def plot_best_param_matrix(
-    df_search, output_dir: str, target_metric: str, figsize: tuple = (14, 6)
+    df_search,
+    output_dir: str,
+    target_metric: str | None = None,
+    figsize: tuple = (14, 6),
 ):
     best_configs = df_search[df_search["rank"] == 1].copy()
     if best_configs.empty:
         return
+
+    if target_metric is None:
+        target_metric = native_metric_of(best_configs)
+    target_metric = METRIC_LABELS.get(target_metric, target_metric)
 
     best_configs["label"] = (
         best_configs["compressors"]
@@ -689,8 +807,6 @@ if __name__ == "__main__":
 
     matplotlib.use("Agg")
 
-    TARGET_METRIC = "balanced_accuracy"
-
     ROOT_DATA_DIR = "./results"
     BASE_OUTPUT_DIR = os.path.join(ROOT_DATA_DIR, "plots_analisis")
     os.makedirs(BASE_OUTPUT_DIR, exist_ok=True)
@@ -705,11 +821,11 @@ if __name__ == "__main__":
     all_datasets = sorted(set(datasets_search) | set(datasets_eval))
 
     if not all_datasets:
-        print("No se encontraron registros validos mapeados en el directorio raiz.")
+        print(f"No valid reports found under '{ROOT_DATA_DIR}'.")
     else:
         if not df_search_all.empty:
             plot_global_top_parameters_census(df_search_all, BASE_OUTPUT_DIR)
-            plot_best_param_matrix(df_search_all, BASE_OUTPUT_DIR, TARGET_METRIC)
+            plot_best_param_matrix(df_search_all, BASE_OUTPUT_DIR)
 
         for current_dataset in all_datasets:
             dataset_plot_dir = os.path.join(BASE_OUTPUT_DIR, current_dataset)
@@ -739,5 +855,5 @@ if __name__ == "__main__":
 
             if not df_search.empty and not df_eval.empty:
                 plot_validation_vs_test(
-                    df_search, df_eval, dataset_plot_dir, current_dataset, TARGET_METRIC
+                    df_search, df_eval, dataset_plot_dir, current_dataset
                 )
