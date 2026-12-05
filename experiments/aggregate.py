@@ -1,6 +1,26 @@
 import json
 from pathlib import Path
 
+# Claves que se quitan en cualquier nivel del JSON
+IGNORE_KEYS = {
+    "fpr",
+    "tpr",
+    "thresholds",
+    "confusion_matrix_normalized",
+    "timestamp",
+    "labels",
+    "n_classes",
+    "reports",  # reportes por fold; el resumen ya está en score / std_score / se
+}
+
+
+def prune(obj):
+    if isinstance(obj, dict):
+        return {k: prune(v) for k, v in obj.items() if k not in IGNORE_KEYS}
+    if isinstance(obj, list):
+        return [prune(v) for v in obj]
+    return obj
+
 
 def consolidate_experiments(root_dir: str = ".") -> None:
     root = Path(root_dir)
@@ -30,8 +50,8 @@ def consolidate_experiments(root_dir: str = ".") -> None:
                 {
                     "dataset": dataset_name,
                     "sample_setting": sample_setting,
-                    "search_report": search_data,
-                    "evaluation_report": eval_data,
+                    "search_report": prune(search_data),
+                    "evaluation_report": prune(eval_data),
                 }
             )
 
