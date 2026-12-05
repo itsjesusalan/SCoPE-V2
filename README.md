@@ -162,15 +162,15 @@ For every dataset, the best support size was selected on the search set (MCC −
 
 ### ClinTox
 
-![ClinTox test performance](assets/results/clintox_final_test_evaluation.png)
+![ClinTox test performance](assets/clintox_final_test_evaluation.png)
 
 ### BBBP
 
-![BBBP test performance](assets/results/bbbp_final_test_evaluation.png)
+![BBBP test performance](assets/bbbp_final_test_evaluation.png)
 
 ### BACE
 
-![BACE test performance](assets/results/bace_final_test_evaluation.png)
+![BACE test performance](assets/bace_final_test_evaluation.png)
 
 
 ## 🔍 Example: how a single prediction is made
@@ -180,4 +180,4 @@ The figure below shows one ClinTox test molecule (true class 0) classified with 
 - **(a)** For each predictor, the adjusted dissimilarity score of the query against each class. The filled dot is the class that predictor votes for: the one with the lowest score.
 - **(b)** The final vote count. Seven of the eight predictors vote for class 0, so SCoPE predicts **class 0** with 88% of the votes.
 
-![Prediction example](assets/results/example_prediction.png)The figure below shows one ClinTox test molecule (true class 0) classified with `bz2 | cdm` and 8 support samples per class, which gives 8 predictors.
+![Prediction example](assets/example_prediction.png)The figure below shows one ClinTox test molecule (true class 0) classified with `bz2 | cdm` and 8 support samples per class, which gives 8 predictors.
