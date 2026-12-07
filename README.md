@@ -56,10 +56,10 @@ flowchart TD
 ### 1. Dissimilarity Matrix
 
 <p align="center">
-  <img src="assets/diagrams/dissimilarity_matrix.svg" alt="Construction of the dissimilarity tensors: for each class k and each support sample x_i, the query q and x_i are compressed separately and concatenated with every compressor, every metric is computed, and the result fills one tensor D_k of shape |C| × |M| × |S_k| per class" width="100%">
+  <img src="assets/diagrams/dissimilarity_matrix.svg" alt="Construction of the dissimilarity matrix: the base d(q, q) is computed once, then for each class k and each support sample x_i, the query q and x_i are compressed separately and concatenated with every compressor, every metric is computed, and the result fills one tensor D_k of shape |C| × |M| × |S_k| per class" width="100%">
 </p>
 
-*(a) The query and the support set of each class. (b) For every class and every support sample, each compressor × metric pair produces one dissimilarity. (c) The result is one tensor per class with shape `(n_compressors, n_metrics, n_supports)`.*
+*(a) The query and the support set of each class. (b) The base compares the query with itself, `d(q, q)`; then, for every class and every support sample, each compressor × metric pair produces one dissimilarity. (c) The result is the base `B` of shape `(n_compressors, n_metrics)` plus one tensor per class with shape `(n_compressors, n_metrics, n_supports)`.*
 
 `DissimilarityMatrix` measures how much information two sequences share by comparing their compressed sizes. For two sequences `x1`, `x2` and a compressor `C`:
 
