@@ -1,6 +1,6 @@
 # SCoPE (Support Compression-based Prediction Engine)
 
-**Author:** Jesus Alan Hernandez Galvan
+**Authors:** Jesus Alan Hernandez Galvan, Abimael Guzman Pando
 
 SCoPE is a Python library and experimentation toolkit for classifying sequences (text, SMILES strings, etc.) with **compression-based dissimilarity metrics** such as NCD, CDM and CLM, computed with standard compressors (gzip, bz2, zlib, lzma). **It is a training-free model**: there are no learned weights. To classify a query, SCoPE compares it against a small labeled *support set* for each class and lets many compressor/metric "predictors" vote for the class the query is closest to.
 
@@ -55,6 +55,12 @@ flowchart TD
 
 ### 1. Dissimilarity Matrix
 
+<p align="center">
+  <img src="assets/diagrams/dissimilarity_matrix.svg" alt="Construction of the dissimilarity tensors: for each class k and each support sample x_i, the query q and x_i are compressed separately and concatenated with every compressor, every metric is computed, and the result fills one tensor D_k of shape |C| × |M| × |S_k| per class" width="100%">
+</p>
+
+*(a) The query and the support set of each class. (b) For every class and every support sample, each compressor × metric pair produces one dissimilarity. (c) The result is one tensor per class with shape `(n_compressors, n_metrics, n_supports)`.*
+
 `DissimilarityMatrix` measures how much information two sequences share by comparing their compressed sizes. For two sequences `x1`, `x2` and a compressor `C`:
 
 - `C(x1)`, `C(x2)` are the compressed sizes of each sequence.
@@ -78,6 +84,12 @@ For each query, the matrix contains:
 Compressed sizes are cached, so sequences that are reused across queries and supports are only compressed once.
 
 ### 2. Normalized Scores
+
+<p align="center">
+  <img src="assets/diagrams/predictor.svg" alt="Prediction: each class tensor is normalised against the base d(q, q), every compressor × metric × support position becomes a predictor that votes for its lowest-score class, and the class with most votes is predicted" width="100%">
+</p>
+
+*(a) The base `d(q, q)` and the per-class tensors from step 1. (b) Each entry is normalized against the base; every compressor × metric × support position is a predictor that votes for the class with the lowest score. (c) Votes are counted per class; ties are broken with inverse-score weights. The numbers in this figure are illustrative.*
 
 The raw dissimilarities are rescaled against the query's own base value, so that `0` means "as similar to the query as the query is to itself":
 
@@ -180,4 +192,4 @@ The figure below shows one ClinTox test molecule (true class 0) classified with 
 - **(a)** For each predictor, the adjusted dissimilarity score of the query against each class. The filled dot is the class that predictor votes for: the one with the lowest score.
 - **(b)** The final vote count. Seven of the eight predictors vote for class 0, so SCoPE predicts **class 0** with 88% of the votes.
 
-![Prediction example](assets/example_prediction.png)The figure below shows one ClinTox test molecule (true class 0) classified with `bz2 | cdm` and 8 support samples per class, which gives 8 predictors.
+![Prediction example](assets/example_prediction.png)
