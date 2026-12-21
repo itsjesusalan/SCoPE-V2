@@ -11,7 +11,7 @@ metric = "mcc"
 # ClinTox: MoleculeNet recommends a random split for this dataset.
 # fractions = (reference pool for supports, search queries, test queries)
 type = "random"
-fractions = [0.8, 0.1, 0.1]
+fractions = [0.2, 0.2, 0.6]
 
 [dataset]
 min_length = 30
