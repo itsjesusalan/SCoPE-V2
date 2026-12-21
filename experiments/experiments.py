@@ -54,6 +54,7 @@ def get_dataset(settings: GetSettings):
         split_type=settings.split.type,
         fractions=settings.split.fractions,
         random_seed=settings.experiment.random_seed,
+        balanced=settings.split.balanced,
     )
 
     return reference, search, test

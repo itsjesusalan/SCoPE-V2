@@ -40,6 +40,7 @@ def load_dataset(
     split_type: str = "scaffold",
     fractions: tuple[float, float, float] = (0.8, 0.1, 0.1),
     random_seed: int = 42,
+    balanced: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Load a MoleculeNet dataset and partition it into (reference, search, test).
 
@@ -99,6 +100,7 @@ def load_dataset(
         split_type=split_type,
         fractions=fractions,
         random_seed=random_seed,
+        balanced=balanced,
     )
 
     return reference, search, test

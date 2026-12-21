@@ -29,6 +29,8 @@ class SplitSettings:
         self.fractions: tuple[float, float, float] = tuple(
             cfg.get("fractions", [0.8, 0.1, 0.1])
         )
+        # scaffold only: class-stratified family assignment (see splits.py)
+        self.balanced: bool = cfg.get("balanced", True)
 
 
 class DatasetSettings:

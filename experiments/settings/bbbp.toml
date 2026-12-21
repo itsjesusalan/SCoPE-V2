@@ -12,6 +12,8 @@ metric = "mcc"
 # fractions = (reference pool for supports, search queries, test queries)
 type = "scaffold"
 fractions = [0.8, 0.1, 0.1]
+# class-stratified family assignment; false = plain DeepChem ordering
+balanced = true
 
 [dataset]
 min_length = 30
