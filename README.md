@@ -123,9 +123,16 @@ The `experiments/` folder reproduces the evaluation on three MoleculeNet dataset
 ### Protocol
 
 1. **Data preparation.** SMILES strings shorter than 30 characters are discarded and duplicates are removed.
-2. **Split.** The data is split with stratification into **70% for testing** and **30% for parameter search**.
-3. **Support sizes.** Experiments are run with fixed support sizes of **3, 5, 8, 10, 15, 17 and 20** samples per class, plus a **variable** setting in which each query gets a random support size between 3 and 20.
-4. **Parameter search.** A grid search runs over every non-empty subset of compressors `{bz2, zlib, gzip}` and every non-empty subset of metrics `{ncd, cdm, clm}` (7 × 7 = 49 configurations). Each configuration is scored with **MCC** on the search set, its standard error is estimated with a 5-group stratified jackknife, and configurations are ranked by `MCC − SE` to favor configurations that are both strong and stable.
+2. **Split.** The data is partitioned into three disjoint sets, configured per dataset in `[split]`:
+   - **reference** (default 80%) — the pool every support set is drawn from. It is the only labelled data the predictor uses at inference.
+   - **search** (10%) — queries used for the parameter search.
+   - **test** (10%) — queries used once, for the reported results.
+
+   A query never draws supports from its own partition, so a test molecule and the support molecules it is scored against always come from different partitions. The split is **scaffold** (Bemis–Murcko) for BACE and BBBP, and **stratified random** for ClinTox, following the MoleculeNet recommendation for each dataset.
+
+   The scaffold split places each scaffold family whole, so no scaffold is ever shared between partitions. By default it is *class-stratified*: each family goes to the partition where its molecules are proportionally most needed, which keeps the minority class present in all three partitions. Set `balanced = false` for the plain DeepChem ordering (largest family first, reference pool first); on an imbalanced dataset that ordering can leave the test split without a single minority-class molecule, which makes AUC-ROC undefined. Either way the run aborts with an explicit error rather than reporting `nan`. Set `type = "random"` or `type = "scaffold"` in the dataset's TOML to run either; results are written to `results/<dataset>_<split type>/`.
+3. **Support sizes.** Experiments are run with fixed support sizes of **3, 5, 8, 10, 15, 17 and 20** samples per class, plus a **variable** setting in which each query gets a support size between 3 and 20.
+4. **Parameter search.** A grid search runs over every non-empty subset of compressors `{bz2, zlib, gzip}` and every non-empty subset of metrics `{ncd, cdm, clm}` (7 × 7 = 49 configurations). Each configuration is scored on the search split, its standard error is estimated with a 5-group stratified jackknife, and configurations are ranked by `score − SE` to favor configurations that are both strong and stable.
 5. **Test.** The best configuration is evaluated once on the test set, reporting AUC-ROC, macro F1, balanced accuracy, MCC and confusion matrices.
 
 ### Running

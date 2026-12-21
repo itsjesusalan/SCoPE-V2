@@ -12,8 +12,25 @@ class ExperimentSettings:
 class OptimizationSettings:
     def __init__(self, cfg):
         self.metric: str = cfg["metric"]
-        self.test_size: float = cfg["test_size"]
         self.n_splits: int = cfg["n_splits"]
+
+
+class SplitSettings:
+    """How the dataset is partitioned into reference / search / test.
+
+    type: "scaffold" (Bemis-Murcko, recommended for BACE and BBBP) or
+          "random" (stratified, recommended for ClinTox).
+    fractions: (reference, search, test); the reference partition is the pool
+          every support set is drawn from.
+    """
+
+    def __init__(self, cfg):
+        self.type: str = cfg.get("type", "scaffold")
+        self.fractions: tuple[float, float, float] = tuple(
+            cfg.get("fractions", [0.8, 0.1, 0.1])
+        )
+        # scaffold only: class-stratified family assignment (see splits.py)
+        self.balanced: bool = cfg.get("balanced", True)
 
 
 class DatasetSettings:
@@ -32,10 +49,11 @@ class GetSettings:
         self.experiment = ExperimentSettings(config["experiment"])
         self.dataset = DatasetSettings(config["dataset"])
         self.optimization = OptimizationSettings(config["optimization"])
+        self.split = SplitSettings(config.get("split", {}))
 
         results_path = os.path.join(
             config["paths"]["results_path"],
-            self.experiment.study_name,
+            f"{self.experiment.study_name}_{self.split.type}",
         )
         self.results_path = results_path
         self.plots_path = os.path.join(results_path, "plots")

@@ -8,6 +8,7 @@ from sklearn.model_selection import train_test_split
 from scope import SampleGenerator
 
 from .smiles import standardize_dataset
+from .splits import make_splits
 
 MOLNET_LOADERS = {
     "bbbp": dc.molnet.load_bbbp,
@@ -16,12 +17,18 @@ MOLNET_LOADERS = {
 }
 
 
-def validate_dataset(xs: list, kws: list, name: str):
+def validate_dataset(xs: list, kws: list, name: str, pool: set[str] | None = None):
     print(f"\nValidating {name} dataset...")
     assert len(xs) == len(set(xs)), f"{name}: queries duplicated"
     for x, kw in zip(xs, kws):
         for supports in kw.values():
             assert x not in supports, f"{name}: query is in support values"
+            if pool is not None:
+                assert set(supports) <= pool, (
+                    f"{name}: supports drawn from outside the reference pool"
+                )
+    if pool is not None:
+        assert not (set(xs) & pool), f"{name}: queries overlap the reference pool"
     print(f"{name} dataset is valid.")
 
 
@@ -30,9 +37,16 @@ def load_dataset(
     smiles_column: str,
     label_columns: str | list[str],
     min_length: int = 1,
-    search_size: float = 0.2,
+    split_type: str = "scaffold",
+    fractions: tuple[float, float, float] = (0.8, 0.1, 0.1),
     random_seed: int = 42,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+    balanced: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Load a MoleculeNet dataset and partition it into (reference, search, test).
+
+    ``reference`` is the pool every support set is drawn from; ``search`` and
+    ``test`` only ever provide queries.
+    """
 
     if dataset_name.lower() not in MOLNET_LOADERS:
         raise ValueError(
@@ -73,35 +87,39 @@ def load_dataset(
 
     filtered_dataset = filtered_dataset.drop(columns=cols_to_drop)
 
-    search, test = train_test_split(
-        filtered_dataset,
-        test_size=search_size,
-        random_state=random_seed,
-        stratify=filtered_dataset["target"],
-    )
-
     print("\nDataset Summary")
     print("\nLabel Mapping Reference:")
     for target_id, original_vals in label_map.items():
         print(f"ID {target_id} -> {original_vals}")
+    print(f"Molecules after filtering: {len(filtered_dataset)}")
 
-    print(f"Total samples in the search set: {len(search)}")
-    print(f"Total samples in the evaluation set: {len(test)}")
-    print(
-        f"Total count per samples per class in the search set: {Counter(search['target'])}"
+    reference, search, test = make_splits(
+        dataframe=filtered_dataset,
+        smiles_column="smiles_std",
+        target_column="target",
+        split_type=split_type,
+        fractions=fractions,
+        random_seed=random_seed,
+        balanced=balanced,
     )
-    print(f"Total count per class in the evaluation set: {Counter(test['target'])}")
 
-    return search, test
+    return reference, search, test
 
 
 def build_dataset_by_sample(
-    dataframe: pd.DataFrame, sample_sizes: list, random_seed: int = 42
+    dataframe: pd.DataFrame,
+    sample_sizes: list,
+    random_seed: int = 42,
+    pool: pd.DataFrame | None = None,
 ) -> tuple[dict, dict, dict]:
 
     x_, y_ = dataframe["smiles_std"].values, dataframe["target"].values
+    pool_x = pool["smiles_std"].values if pool is not None else None
+    pool_y = pool["target"].values if pool is not None else None
 
-    gen = SampleGenerator(x=x_, y=y_, seed=random_seed)
+    gen = SampleGenerator(
+        x=x_, y=y_, seed=random_seed, pool_x=pool_x, pool_y=pool_y
+    )
 
     all_x = {sample: [] for sample in sample_sizes}
     all_y = {sample: [] for sample in sample_sizes}
@@ -113,6 +131,12 @@ def build_dataset_by_sample(
             all_y[sample].append(y_i)
             all_kw[sample].append(kw_i)
 
+    pool_set = set(pool_x.tolist()) if pool_x is not None else None
+    for s in sample_sizes:
+        validate_dataset(
+            xs=all_x[s], kws=all_kw[s], name=f"fixed k={s}", pool=pool_set
+        )
+
     print("\nSampling Dataset Summary")
     for s in sample_sizes:
         n_samples = len(all_x[s])
@@ -123,9 +147,14 @@ def build_dataset_by_sample(
 
 
 def build_dataset_variable(
-    dataframe: pd.DataFrame, sample_sizes: list, random_seed: int = 42
+    dataframe: pd.DataFrame,
+    sample_sizes: list,
+    random_seed: int = 42,
+    pool: pd.DataFrame | None = None,
 ) -> tuple[list, list, list]:
     x_, y_ = dataframe["smiles_std"].values, dataframe["target"].values
+    pool_x = pool["smiles_std"].values if pool is not None else None
+    pool_y = pool["target"].values if pool is not None else None
 
     all_x, all_y, all_kw = [], [], []
     rng = np.random.default_rng(random_seed)
@@ -142,6 +171,8 @@ def build_dataset_variable(
         seed=random_seed,
         x=x_,
         y=y_,
+        pool_x=pool_x,
+        pool_y=pool_y,
     )
 
     for idx, support_size in enumerate(sampling_sizes):
@@ -163,6 +194,11 @@ def build_dataset_variable(
         f"Sizes distribution: {Counter([len(list(kw.values())[0]) for kw in all_kw])}"
     )
 
-    validate_dataset(xs=all_x, kws=all_kw, name="variable")
+    validate_dataset(
+        xs=all_x,
+        kws=all_kw,
+        name="variable",
+        pool=set(pool_x.tolist()) if pool_x is not None else None,
+    )
 
     return all_x, all_y, all_kw

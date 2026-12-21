@@ -45,20 +45,19 @@ def print_results(report) -> None:
     print(f"true 1    {cm[1][0]:>4}    {cm[1][1]:>4}")
 
 
-def get_dataset(
-    settings: GetSettings,
-    search_size: float,
-):
-    search, test = load_dataset(
+def get_dataset(settings: GetSettings):
+    reference, search, test = load_dataset(
         dataset_name=settings.dataset.dataset_name,
         smiles_column=settings.dataset.smiles_column,
         label_columns=settings.dataset.label_column,
         min_length=settings.dataset.min_length,
-        search_size=search_size,
+        split_type=settings.split.type,
+        fractions=settings.split.fractions,
         random_seed=settings.experiment.random_seed,
+        balanced=settings.split.balanced,
     )
 
-    return search, test
+    return reference, search, test
 
 
 def _search(
@@ -158,6 +157,7 @@ def _test(
 
 def search_scope_variable(
     settings: GetSettings,
+    reference,
     search,
     test,
 ):
@@ -170,11 +170,17 @@ def search_scope_variable(
     plot_path = os.path.join(settings.plots_path, "variable")
 
     search_queries, search_y, search_supports = build_dataset_variable(
-        dataframe=search, sample_sizes=sample_sizes, random_seed=random_seed
+        dataframe=search,
+        sample_sizes=sample_sizes,
+        random_seed=random_seed,
+        pool=reference,
     )
 
     test_queries, test_y, test_supports = build_dataset_variable(
-        dataframe=test, sample_sizes=sample_sizes, random_seed=random_seed
+        dataframe=test,
+        sample_sizes=sample_sizes,
+        random_seed=random_seed,
+        pool=reference,
     )
 
     print("\n")
@@ -206,6 +212,7 @@ def search_scope_variable(
 
 def search_scope_sample(
     settings: GetSettings,
+    reference,
     search,
     test,
 ):
@@ -215,11 +222,17 @@ def search_scope_sample(
     n_splits = settings.optimization.n_splits
 
     search_queries_dict, search_y_dict, search_supports_dict = build_dataset_by_sample(
-        dataframe=search, sample_sizes=sample_sizes, random_seed=random_seed
+        dataframe=search,
+        sample_sizes=sample_sizes,
+        random_seed=random_seed,
+        pool=reference,
     )
 
     test_queries_dict, test_y_dict, test_supports_dict = build_dataset_by_sample(
-        dataframe=test, sample_sizes=sample_sizes, random_seed=random_seed
+        dataframe=test,
+        sample_sizes=sample_sizes,
+        random_seed=random_seed,
+        pool=reference,
     )
 
     for sample_size in sample_sizes:
@@ -275,19 +288,18 @@ if __name__ == "__main__":
         random_seed = settings.experiment.random_seed
         sample_sizes = settings.experiment.sample_sizes
 
-        search_data, test_data = get_dataset(
-            settings,
-            search_size=settings.optimization.test_size,
-        )
+        reference_data, search_data, test_data = get_dataset(settings)
 
         search_scope_variable(
             settings=settings,
+            reference=reference_data,
             search=search_data,
             test=test_data,
         )
 
         search_scope_sample(
             settings=settings,
+            reference=reference_data,
             search=search_data,
             test=test_data,
         )
